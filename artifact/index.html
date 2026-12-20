@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Place Tracker</title>
+<meta name="claude:search" content="Type a US zip code and get the top 3 places to see, eat and explore there: top sights, restaurants and hidden gems, plus coffee and dessert, parks, kids and family, photo spots and nightlife. Claude researches each list live with web search, so no setup or API key is needed. A clean teal and coral page with one big zip code box and short ranked cards, like a local city guide.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800&family=Inter:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#f7fbfb,#0b1c22);--ink:light-dark(#10262e,#e8f2f3);--mute:light-dark(#55686e,#9fb4b9);
+--line:light-dark(#dbe7e8,#21393f);--card:light-dark(#ffffff,#112a31);--soft:light-dark(#eaf4f4,#16343c);
+--band:light-dark(#0f4c5c,#0a3742);--bandink:#fff;--pin:light-dark(#e8553e,#ff7a63);--pinink:#fff;
+--star:light-dark(#c98a00,#f5c542);--gem:#ffd166;--gemink:#10262e;--bad:light-dark(#b3261e,#ff8a80);--badbg:light-dark(#fdecea,#3a1d1b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Outfit,system-ui,sans-serif;margin:0;line-height:1.08}
+h1{font-size:clamp(34px,8vw,52px);font-weight:800;letter-spacing:-.02em}
+h2{font-size:20px;font-weight:700}
+p{margin:0}
+a{color:inherit}
+.pad{padding-left:max(16px,5vw);padding-right:max(16px,5vw)}
+.wrap{max-width:1240px;margin:0 auto}
+header{background:var(--band);color:var(--bandink);padding-top:40px;padding-bottom:56px;position:relative;overflow:hidden}
+header .wrap{position:relative;z-index:1;display:flex;flex-direction:column;gap:12px}
+header p{font-size:17px;max-width:44ch;opacity:.92}
+header svg{position:absolute;right:-30px;top:0;height:100%;width:min(560px,75vw)}
+.box{display:flex;gap:8px;max-width:420px;margin-top:10px}
+#zip{flex:1;font:600 22px Outfit,sans-serif;letter-spacing:.12em;text-align:center;padding:12px 16px;min-height:56px;border-radius:14px;border:0;background:#fff;color:#10262e;width:100%}
+#zip::placeholder{letter-spacing:.02em;color:#7a8a8f;font-weight:500}
+button{font:inherit;cursor:pointer}
+.go{min-height:56px;padding:0 24px;border:0;border-radius:14px;background:var(--pin);color:var(--pinink);font:700 18px Outfit,sans-serif}
+.go:disabled{opacity:.6;cursor:wait}
+input:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid var(--gem);outline-offset:2px}
+.recent{display:flex;flex-wrap:wrap;gap:6px}
+.recent button{border:1.5px solid rgba(255,255,255,.35);background:transparent;color:#fff;border-radius:999px;padding:4px 12px;min-height:36px;font-size:14px}
+main{padding-bottom:56px}
+#msg{margin-top:20px;min-height:1.5em;color:var(--mute);font-weight:500}
+#msg.err{background:var(--badbg);color:var(--bad);border-radius:12px;padding:12px 14px}
+.where{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 14px;margin:8px 0 14px}
+.where h2{font-size:clamp(24px,5vw,32px)}
+.where span{color:var(--mute);font-size:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 18px 10px;display:flex;flex-direction:column}
+.card h2{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px}
+.card ol{list-style:none;margin:0;padding:0}
+.card li{border-top:1px solid var(--line);padding:10px 0}
+.card li:first-child{border-top:0}
+.card li a{display:grid;grid-template-columns:28px minmax(0,1fr);gap:0 8px;text-decoration:none}
+.card li a:hover .nm{color:var(--pin);text-decoration:underline}
+.rk{grid-row:span 3;width:26px;height:26px;border-radius:50%;background:var(--pin);color:var(--pinink);font:700 14px Outfit,sans-serif;display:flex;align-items:center;justify-content:center;margin-top:1px}
+.nm{font-weight:600}
+.meta{font-size:13.5px;color:var(--mute)}
+.meta b{color:var(--star);font-weight:600}
+.why{font-size:14.5px;margin-top:2px}
+.tag{font:600 12px Inter,sans-serif;border-radius:6px;padding:2px 8px;background:var(--gem);color:var(--gemink);white-space:nowrap}
+.empty{color:var(--mute);font-size:14.5px;padding:6px 0 10px}
+.sk{height:58px;border-radius:10px;background:var(--soft);margin:8px 0;animation:fade 1.4s ease-in-out infinite}
+@keyframes fade{50%{opacity:.45}}
+@media(prefers-reduced-motion:reduce){.sk{animation:none}}
+.more{margin-top:16px;min-height:48px;padding:10px 20px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);color:var(--ink);font-weight:600}
+.more:disabled{opacity:.6;cursor:wait}
+.src{margin-top:16px;font-size:13px;color:var(--mute);display:flex;flex-wrap:wrap;gap:4px 12px}
+.src a{color:var(--mute)}
+footer{margin-top:36px;font-size:13px;color:var(--mute);max-width:75ch}
+</style>
+</head>
+<body>
+<header class="pad">
+  <svg viewBox="0 0 560 260" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
+    <g fill="none" stroke="#5fb3bf" stroke-width="2" stroke-opacity=".4">
+      <path d="M0 60 H560 M0 140 H560 M0 220 H560 M90 0 V260 M230 0 V260 M380 0 V260 M500 0 V260"/>
+      <path d="M0 250 Q160 120 300 170 T560 40" stroke="#ffd166" stroke-width="5" stroke-dasharray="12 10"/>
+    </g>
+    <g fill="#e8553e" stroke="#fff" stroke-width="3">
+      <path d="M300 150c-16 0-28 12-28 27 0 21 28 47 28 47s28-26 28-47c0-15-12-27-28-27z"/>
+      <path d="M440 40c-12 0-21 9-21 20 0 16 21 35 21 35s21-19 21-35c0-11-9-20-21-20z"/>
+      <path d="M150 120c-10 0-18 8-18 17 0 13 18 30 18 30s18-17 18-30c0-9-8-17-18-17z"/>
+    </g>
+    <g fill="#fff"><circle cx="300" cy="177" r="9"/><circle cx="440" cy="60" r="7"/><circle cx="150" cy="137" r="6"/></g>
+  </svg>
+  <div class="wrap">
+    <h1>Place Tracker</h1>
+    <p>The top 3 places to see, eat and explore in any US zip code.</p>
+    <form class="box" id="search" autocomplete="off" novalidate>
+      <input id="zip" inputmode="numeric" maxlength="5" placeholder="Zip code" aria-label="US zip code">
+      <button class="go" id="go" type="submit">Go</button>
+    </form>
+    <div class="recent" id="recent"></div>
+  </div>
+</header>
+
+<main class="pad">
+<div class="wrap">
+  <p id="msg" role="status" aria-live="polite">Lists are researched live by Claude with web search, so the first one takes about a minute.</p>
+  <div id="results"></div>
+  <footer>Picks come from Claude searching the web for reviews and local guides. Ratings and review counts are as found online and may be approximate; tap a place to open it in Google Maps and check hours before you go.</footer>
+</div>
+</main>
+
+<script>
+{
+const CORE=[
+  {id:'sights',title:'Top sights',ask:'the best-known sights, landmarks and attractions'},
+  {id:'restaurants',title:'Top restaurants',ask:'the best-reviewed restaurants, any cuisine, no chains unless truly iconic'},
+  {id:'gems',title:'Hidden gems',ask:'lesser-known spots locals love that most visitors miss (highly rated but not famous), no chains',gem:true}];
+const MORE=[
+  {id:'coffee',title:'Coffee & dessert',ask:'the best coffee shops, bakeries and dessert places'},
+  {id:'outdoors',title:'Parks & outdoors',ask:'the best parks, trails and outdoor spots'},
+  {id:'kids',title:'Kids & family',ask:'the best things to do with kids and families'},
+  {id:'photo',title:'Photo spots',ask:'the most scenic viewpoints and photo spots'},
+  {id:'nightlife',title:'Nightlife & bars',ask:'the best bars and nightlife'}];
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const safeUrl=u=>/^https:\/\//i.test(String(u||''))?String(u):'';
+const CK='pt.cache.v1',RK='pt.recent.v1',DAY=864e5;
+
+let sample=null,st={zip:'',place:null,core:null,more:null,src:[]},busy=false,runId=0;
+
+/* ---------- this-browser cache: a zip searched today is instant ---------- */
+const load=k=>{try{return JSON.parse(localStorage.getItem(k)||'null')}catch(e){return null}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+function cached(zip,group){const c=load(CK)||{};const e=c[zip+'|'+group];return e&&Date.now()-e.t<DAY?e.v:null}
+function putCache(zip,group,v){const c=load(CK)||{};c[zip+'|'+group]={t:Date.now(),v};
+  const keys=Object.keys(c).sort((a,b)=>c[b].t-c[a].t).slice(0,40);save(CK,Object.fromEntries(keys.map(k=>[k,c[k]])))}
+function drawRecent(){const r=load(RK)||[];$('recent').innerHTML=r.map(z=>`<button type="button" data-z="${esc(z)}">${esc(z)}</button>`).join('')}
+function addRecent(z){const r=(load(RK)||[]).filter(x=>x!==z);r.unshift(z);save(RK,r.slice(0,5));drawRecent()}
+$('recent').addEventListener('click',e=>{const b=e.target.closest('button[data-z]');if(b){$('zip').value=b.dataset.z;run(b.dataset.z)}});
+drawRecent();
+
+/* ---------- asking Claude ---------- */
+function prompt(zip,cats){
+  return `You are a careful local guide. Research the area around US zip code ${zip}.
+First identify the city or town and state for this zip code. Then, for each list below, pick the TOP 3 real, currently open places within about 10 miles of that zip code, ranked best first by public reviews (Google, Yelp, Tripadvisor, local guides). Prefer places with many good reviews over a perfect rating with few. Never invent a place; if you cannot find 3 good ones, return fewer. Do not repeat a place across lists.
+
+Lists:
+${cats.map(c=>`- "${c.id}": ${c.ask}`).join('\n')}
+
+For every place give: its name; the neighbourhood or town; one short sentence on why it is worth going; its public star rating (out of 5) and approximate review count ONLY if you found them, otherwise null; and a short type label such as "Italian restaurant" or "State park".
+
+Reply with JSON only, no prose before or after:
+{"zip":"${zip}","city":str,"state":"two-letter code","valid":bool,
+"lists":{${cats.map(c=>`"${c.id}":[{"name":str,"area":str,"why":str,"rating":num|null,"reviews":num|null,"type":str}]`).join(',')}},
+"sources":[{"title":str,"url":str}]}
+If ${zip} is not a real US zip code, reply {"valid":false}.`;
+}
+function parseJSON(text){const s=String(text||'');const a=s.indexOf('{'),b=s.lastIndexOf('}');if(a<0||b<=a)throw new Error('bad json');return JSON.parse(s.slice(a,b+1))}
+async function ask(zip,group){
+  const hit=cached(zip,group);if(hit)return hit;
+  const lim=await sample.limits?.().catch(()=>({}))||{};
+  const opts={modelTier:'default'};if(lim.webSearch)opts.webSearch=true;
+  const r=await sample(prompt(zip,group==='core'?CORE:MORE),opts);
+  const v=parseJSON(r.text);
+  const src=[...(r.sources||[]),...(Array.isArray(v.sources)?v.sources:[])].filter(s=>safeUrl(s&&s.url));
+  v._src=src.filter((s,i,a)=>a.findIndex(x=>x.url===s.url)===i).slice(0,8);
+  v._web=!!opts.webSearch;
+  if(v.valid!==false)putCache(zip,group,v);
+  return v;
+}
+function errText(e){
+  if(e&&e.code==='not_granted')return'Claude access was declined, so the lists could not be researched. Tap Go again to allow it.';
+  if(e&&e.code==='rate_limited')return'Claude is busy right now. Wait a minute and try again.';
+  return'Something went wrong while finding places. Please try again.'}
+
+/* ---------- drawing ---------- */
+const maps=(p,place)=>'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent([p.name,p.area||'',place?`${place.city}, ${place.state}`:'',st.zip].filter(Boolean).join(' '));
+function placeRow(p,i){
+  const bits=[];
+  if(Number.isFinite(+p.rating)&&p.rating!==null)bits.push(`<b>★ ${(+p.rating).toFixed(1)}</b>`+(Number.isFinite(+p.reviews)&&p.reviews!==null?` (${Math.round(+p.reviews).toLocaleString('en-US')})`:''));
+  if(p.type)bits.push(esc(p.type));if(p.area)bits.push(esc(p.area));
+  return `<li><a href="${esc(maps(p,st.place))}" target="_blank" rel="noopener"><span class="rk">${i+1}</span><span class="nm">${esc(p.name)}</span><span class="meta">${bits.join(' · ')}</span>${p.why?`<span class="why">${esc(p.why)}</span>`:''}</a></li>`;
+}
+function card(c,data,loading){
+  const list=data&&data.lists&&Array.isArray(data.lists[c.id])?data.lists[c.id].filter(p=>p&&p.name).slice(0,3):[];
+  const body=loading?'<div class="sk"></div><div class="sk"></div><div class="sk"></div>'
+    :list.length?`<ol>${list.map(placeRow).join('')}</ol>`:`<p class="empty">${data&&data._err?esc(data._err):'Not enough well-reviewed places found here.'}</p>`;
+  return `<section class="card"><h2>${esc(c.title)}${c.gem?'<span class="tag">Locals love</span>':''}</h2>${body}</section>`;
+}
+function sources(list){return list.length?`<div class="src"><span>Sources:</span>${list.map(s=>{let h=s.title;try{h=h||new URL(s.url).hostname}catch(e){}return `<a href="${esc(safeUrl(s.url))}" target="_blank" rel="noopener">${esc(h)}</a>`}).join('')}</div>`:''}
+function render(){
+  const {zip,place,core,more}=st;if(!zip){$('results').innerHTML='';return}
+  let h='';
+  if(place)h+=`<div class="where"><h2>${esc(place.city)}, ${esc(place.state)} ${esc(zip)}</h2><span>Top 3 picks, ranked by reviews</span></div>`;
+  h+=`<div class="grid">${CORE.map(c=>card(c,core,!core)).join('')}${more?MORE.map(c=>card(c,more,more==='loading')).join(''):''}</div>`;
+  if(core&&!more)h+=`<button type="button" class="more" id="more">More: coffee, outdoors, kids, photo spots, nightlife</button>`;
+  else if(more&&more._err&&more!=='loading')h+=`<button type="button" class="more" id="more">Couldn't load more. Tap to retry.</button>`;
+  const src=[core,more].flatMap(d=>d&&d._src||[]).filter((s,i,a)=>a.findIndex(x=>x.url===s.url)===i).slice(0,10);
+  h+=sources(src);
+  if(core&&core._web===false)h+='<p class="src">Live web search was not available, so these picks come from Claude\'s general knowledge.</p>';
+  $('results').innerHTML=h;
+}
+$('results').addEventListener('click',async e=>{
+  if(!e.target.closest('#more')||st.more==='loading')return;
+  const zip=st.zip,id=runId;st.more='loading';render();
+  try{const v=await ask(zip,'more');if(id!==runId)return;st.more=v}
+  catch(x){if(id!==runId)return;st.more={_err:errText(x),lists:{}}}
+  render();
+});
+
+/* ---------- search ---------- */
+async function run(zip){
+  if(!/^\d{5}$/.test(zip)){setMsg('Please enter a 5-digit US zip code.',true);return}
+  if(!sample){setMsg('Claude is not available in this view, so places cannot be looked up here. Open the page on claude.ai or in the Claude app.',true);return}
+  const id=++runId;busy=true;$('go').disabled=true;
+  st={zip,place:null,core:null,more:null};render();
+  setMsg(cached(zip,'core')?'':'Finding the best places around '+zip+'… this takes about a minute.');
+  try{
+    const v=await ask(zip,'core');if(id!==runId)return;
+    if(v.valid===false||!v.city){st.zip='';render();setMsg(`${zip} doesn't look like a US zip code. Check the number and try again.`,true);return}
+    st.place={city:v.city,state:v.state||''};st.core=v;addRecent(zip);setMsg('');
+    if(cached(zip,'more'))st.more=cached(zip,'more');
+  }catch(x){if(id!==runId)return;st.zip='';setMsg(errText(x),true)}
+  finally{if(id===runId){busy=false;$('go').disabled=false;render()}}
+}
+function setMsg(t,bad){$('msg').textContent=t;$('msg').className=bad?'err':''}
+$('zip').addEventListener('input',()=>{$('zip').value=$('zip').value.replace(/\D/g,'').slice(0,5)});
+$('search').addEventListener('submit',e=>{e.preventDefault();$('zip').blur();run($('zip').value.trim())});
+
+/* ---------- keep results across page updates ---------- */
+const hot=window.claude?.hot;
+hot?.snapshot?.(()=>({input:$('zip').value,st:st.more==='loading'?{...st,more:null}:st}));
+const boot=d=>{if(d&&d.st){$('zip').value=d.input||'';st=d.st;render()}};
+if(hot?.ready)hot.ready(boot);else boot(hot?.data);
+
+(async()=>{
+  try{sample=await window.claude?.use?.('sample')}catch(e){sample=null}
+  if(!sample)setMsg('Claude is not available in this view. Open the page on claude.ai or in the Claude app to look up places.');
+})();
+}
+</script>
+</body>
+</html>

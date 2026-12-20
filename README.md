@@ -25,6 +25,20 @@ Places within 5 miles of the zip's centre come first; if a card has fewer than 3
 
 **Cost control.** One new zip costs 2 Google searches on load and 5 more only if "More" is tapped. Results are cached for 24 hours in the function and at Vercel's CDN.
 
+## Claude version (no API key, no billing)
+
+`artifact/index.html` is a second version of the same page that runs on claude.ai as a Claude artifact,
+the same way Trip Planner does. Instead of calling Google Places, the page asks Claude (with web search)
+for the top 3 per category, so there is no Google key, no Google Cloud billing and no Vercel deploy.
+It runs on the viewer's own Claude plan and only works when opened on claude.ai or in the Claude app.
+
+- Live page: https://claude.ai/artifact/RbyKeDFCdREo48rP2eqCG4 (private until you share it)
+- One zip = 1 Claude call on load, 1 more if "More" is tapped. Results are kept in the browser for 24 hours.
+- Trade-off: ratings and review counts are as Claude finds them on the web, so they can be approximate.
+  The Google Places version above has exact, live numbers.
+
+To update the live page, edit `artifact/index.html` and ask Claude to republish it.
+
 ## Run it locally
 
 ```bash
