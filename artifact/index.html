@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Place Tracker</title>
-<meta name="claude:search" content="Type a US zip code and get the top 3 places to see, eat and explore there: top sights, restaurants and hidden gems, plus coffee and dessert, parks, kids and family, photo spots and nightlife. Claude researches each list live with web search, so no setup or API key is needed. A clean teal and coral page with one big zip code box and short ranked cards, like a local city guide.">
+<meta name="claude:search" content="Type a US zip code and get the top 3 places to see, eat and explore there: top sights, restaurants and hidden gems, plus coffee and dessert, parks, kids and family, photo spots, nightlife and what's on this weekend. Claude researches each list live with web search, so no setup or API key is needed. A clean teal and coral page with one big zip code box and short ranked cards, like a local city guide.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800&family=Inter:wght@400;500;600&display=swap">
 <style>
@@ -60,7 +60,8 @@ main{padding-bottom:56px}
 .sk{height:58px;border-radius:10px;background:var(--soft);margin:8px 0;animation:fade 1.4s ease-in-out infinite}
 @keyframes fade{50%{opacity:.45}}
 @media(prefers-reduced-motion:reduce){.sk{animation:none}}
-.more{margin-top:16px;min-height:48px;padding:10px 20px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);color:var(--ink);font-weight:600}
+.acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+.more{min-height:48px;padding:10px 20px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);color:var(--ink);font-weight:600}
 .more:disabled{opacity:.6;cursor:wait}
 .src{margin-top:16px;font-size:13px;color:var(--mute);display:flex;flex-wrap:wrap;gap:4px 12px}
 .src a{color:var(--mute)}
@@ -96,7 +97,7 @@ footer{margin-top:36px;font-size:13px;color:var(--mute);max-width:75ch}
 <div class="wrap">
   <p id="msg" role="status" aria-live="polite">Lists are researched live by Claude with web search, so the first one takes about a minute.</p>
   <div id="results"></div>
-  <footer>Picks come from Claude searching the web for reviews and local guides. Ratings and review counts are as found online and may be approximate; tap a place to open it in Google Maps and check hours before you go.</footer>
+  <footer>Picks come from Claude searching the web for reviews and local guides. Ratings and review counts are as found online and may be approximate; tap a place to open it in Google Maps and check hours before you go. Tap an event to check its date and tickets.</footer>
 </div>
 </main>
 
@@ -115,14 +116,20 @@ const MORE=[
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const safeUrl=u=>/^https:\/\//i.test(String(u||''))?String(u):'';
+const EVENTS={id:'events',title:'This weekend'};
 const CK='pt.cache.v1',RK='pt.recent.v1',DAY=864e5;
 
-let sample=null,st={zip:'',place:null,core:null,more:null,src:[]},busy=false,runId=0;
+// st.core / st.more / st.events: null = not loaded, 'loading', or the finished answer.
+// st.part holds the lists that have already arrived while an answer is still being written.
+const blank=()=>({zip:'',place:null,core:null,more:null,events:null,part:{}});
+let sample=null,st=blank(),runId=0,ctl=null;
 
 /* ---------- this-browser cache: a zip searched today is instant ---------- */
 const load=k=>{try{return JSON.parse(localStorage.getItem(k)||'null')}catch(e){return null}};
 const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
-function cached(zip,group){const c=load(CK)||{};const e=c[zip+'|'+group];return e&&Date.now()-e.t<DAY?e.v:null}
+const hasPicks=v=>Object.values(v&&v.lists||{}).some(l=>Array.isArray(l)&&l.some(p=>p&&p.name));
+function cached(zip,group){const c=load(CK)||{};const e=c[zip+'|'+group];return e&&Date.now()-e.t<DAY&&hasPicks(e.v)?e.v:null}
+function dropCache(zip,group){const c=load(CK)||{};delete c[zip+'|'+group];save(CK,c)}
 function putCache(zip,group,v){const c=load(CK)||{};c[zip+'|'+group]={t:Date.now(),v};
   const keys=Object.keys(c).sort((a,b)=>c[b].t-c[a].t).slice(0,40);save(CK,Object.fromEntries(keys.map(k=>[k,c[k]])))}
 function drawRecent(){const r=load(RK)||[];$('recent').innerHTML=r.map(z=>`<button type="button" data-z="${esc(z)}">${esc(z)}</button>`).join('')}
@@ -130,10 +137,20 @@ function addRecent(z){const r=(load(RK)||[]).filter(x=>x!==z);r.unshift(z);save(
 $('recent').addEventListener('click',e=>{const b=e.target.closest('button[data-z]');if(b){$('zip').value=b.dataset.z;run(b.dataset.z)}});
 drawRecent();
 
+/* ---------- this weekend: Friday to Sunday, or what is left of it ---------- */
+const ymd=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const dayOf=s=>{const [y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)};
+const dayText=s=>dayOf(s).toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'});
+function weekend(now=new Date()){
+  const d=now.getDay(),at=n=>ymd(new Date(now.getFullYear(),now.getMonth(),now.getDate()+n));
+  return{from:at(d===0||d===6?0:5-d),to:at(d===0?0:7-d)};
+}
+const eventsKey=()=>'events-'+weekend().to;
+
 /* ---------- asking Claude ---------- */
-function prompt(zip,cats){
-  return `You are a careful local guide. Research the area around US zip code ${zip}.
-First identify the city or town and state for this zip code. Then, for each list below, pick the TOP 3 real, currently open places within about 10 miles of that zip code, ranked best first by public reviews (Google, Yelp, Tripadvisor, local guides). Prefer places with many good reviews over a perfect rating with few. Never invent a place; if you cannot find 3 good ones, return fewer. Do not repeat a place across lists.
+function prompt(zip,cats,shown){
+  return `You are a careful local guide. Today is ${ymd(new Date())}. Research the area around US zip code ${zip}.
+First identify the city or town and state for this zip code. Then, for each list below, pick the TOP 3 real, currently open places within about 10 miles of that zip code, ranked best first by public reviews (Google, Yelp, Tripadvisor, local guides). Prefer places with many good reviews over a perfect rating with few. Never invent a place; if you cannot find 3 good ones, return fewer. Do not repeat a place across lists.${shown.length?`\nThe visitor has already been shown these, so leave them out of every list and pick the next best instead: ${shown.join('; ')}.`:''}
 
 Lists:
 ${cats.map(c=>`- "${c.id}": ${c.ask}`).join('\n')}
@@ -146,17 +163,53 @@ Reply with JSON only, no prose before or after:
 "sources":[{"title":str,"url":str}]}
 If ${zip} is not a real US zip code, reply {"valid":false}.`;
 }
+function eventsPrompt(zip){
+  const w=weekend();
+  return `You are a careful local events guide. Today is ${ymd(new Date())}. Search the web for events within about 15 miles of US zip code ${zip} happening from ${w.from} to ${w.to} (${w.from===w.to?dayText(w.from):dayText(w.from)+' to '+dayText(w.to)}).
+Pick the TOP 3 a visitor would enjoy most: festivals, markets, concerts, shows, exhibitions, seasonal or community events, sports. Only include an event if a page you found confirms its date falls in that range this year. Never guess a date and never use last year's listing. If you cannot confirm 3, return fewer.
+
+For each event give: its name; the venue and town; the date (the first day in the range on which it runs) as YYYY-MM-DD; the start time as text or null; one short sentence on why it is worth going; and the https address of the page that confirms it.
+
+Reply with JSON only, no prose before or after:
+{"lists":{"events":[{"name":str,"venue":str,"date":"YYYY-MM-DD","time":str|null,"why":str,"url":str}]},
+"sources":[{"title":str,"url":str}]}`;
+}
+/* Lists that are already complete in a half-written answer, so cards can show as they arrive. */
+function partial(text,ids){
+  const out={lists:{}},s=String(text||'');
+  for(const id of ids){
+    const m=new RegExp('"'+id+'"\\s*:\\s*\\[').exec(s);if(!m)continue;
+    const a=m.index+m[0].length-1;let depth=0,str=false;
+    for(let i=a;i<s.length;i++){
+      const c=s[i];
+      if(str){if(c==='\\')i++;else if(c==='"')str=false;continue}
+      if(c==='"')str=true;else if(c==='['||c==='{')depth++;
+      else if((c===']'||c==='}')&&!--depth){try{out.lists[id]=JSON.parse(s.slice(a,i+1))}catch(e){}break}
+    }
+  }
+  return out;
+}
 function parseJSON(text){const s=String(text||'');const a=s.indexOf('{'),b=s.lastIndexOf('}');if(a<0||b<=a)throw new Error('bad json');return JSON.parse(s.slice(a,b+1))}
-async function ask(zip,group){
-  const hit=cached(zip,group);if(hit)return hit;
+const idsOf={core:CORE.map(c=>c.id),more:MORE.map(c=>c.id),events:[EVENTS.id]};
+async function ask(zip,group,{fresh=false,signal}={}){
+  const key=group==='events'?eventsKey():group,id=runId;
+  const hit=!fresh&&cached(zip,key);if(hit)return hit;
   const lim=await sample.limits?.().catch(()=>({}))||{};
-  const opts={modelTier:'default'};if(lim.webSearch)opts.webSearch=true;
-  const r=await sample(prompt(zip,group==='core'?CORE:MORE),opts);
+  // cache:false because our own 24-hour cache was checked above; the platform's 5-minute replay would make "Search again" repeat the old answer.
+  const opts={modelTier:'default',cache:false};if(lim.webSearch)opts.webSearch=true;
+  if(signal)opts.signal=signal;
+  opts.onText=({text})=>{
+    if(id!==runId)return;
+    const p=partial(text,idsOf[group]),n=Object.keys(p.lists).length;
+    if(n>Object.keys(st.part[group]?.lists||{}).length){st.part[group]=p;render()}
+  };
+  const q=group==='events'?eventsPrompt(zip):group==='core'?prompt(zip,CORE,[]):prompt(zip,MORE,picks(CORE,st.core).map(p=>p.name));
+  const r=await sample(q,opts);
   const v=parseJSON(r.text);
   const src=[...(r.sources||[]),...(Array.isArray(v.sources)?v.sources:[])].filter(s=>safeUrl(s&&s.url));
   v._src=src.filter((s,i,a)=>a.findIndex(x=>x.url===s.url)===i).slice(0,8);
   v._web=!!opts.webSearch;
-  if(v.valid!==false)putCache(zip,group,v);
+  if(v.valid!==false&&(group==='events'?eventList(v).length:hasPicks(v)))putCache(zip,key,v);
   return v;
 }
 function errText(e){
@@ -165,54 +218,105 @@ function errText(e){
   return'Something went wrong while finding places. Please try again.'}
 
 /* ---------- drawing ---------- */
-const maps=(p,place)=>'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent([p.name,p.area||'',place?`${place.city}, ${place.state}`:'',st.zip].filter(Boolean).join(' '));
+const maps=(p,place)=>'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent([p.name,p.area||'',place&&place.city?`${place.city}, ${place.state}`:'',st.zip].filter(Boolean).join(' '));
 function placeRow(p,i){
   const bits=[];
   if(Number.isFinite(+p.rating)&&p.rating!==null)bits.push(`<b>★ ${(+p.rating).toFixed(1)}</b>`+(Number.isFinite(+p.reviews)&&p.reviews!==null?` (${Math.round(+p.reviews).toLocaleString('en-US')})`:''));
   if(p.type)bits.push(esc(p.type));if(p.area)bits.push(esc(p.area));
   return `<li><a href="${esc(maps(p,st.place))}" target="_blank" rel="noopener"><span class="rk">${i+1}</span><span class="nm">${esc(p.name)}</span><span class="meta">${bits.join(' · ')}</span>${p.why?`<span class="why">${esc(p.why)}</span>`:''}</a></li>`;
 }
-function card(c,data,loading){
-  const list=data&&data.lists&&Array.isArray(data.lists[c.id])?data.lists[c.id].filter(p=>p&&p.name).slice(0,3):[];
-  const body=loading?'<div class="sk"></div><div class="sk"></div><div class="sk"></div>'
+function eventRow(p,i){
+  const when=dayText(p.date)+(p.time?', '+p.time:'');
+  const url=safeUrl(p.url)||'https://www.google.com/search?q='+encodeURIComponent([p.name,p.venue,dayText(p.date)].filter(Boolean).join(' '));
+  return `<li><a href="${esc(url)}" target="_blank" rel="noopener"><span class="rk">${i+1}</span><span class="nm">${esc(p.name)}</span><span class="meta">${[when,p.venue].filter(Boolean).map(esc).join(' · ')}</span>${p.why?`<span class="why">${esc(p.why)}</span>`:''}</a></li>`;
+}
+/* Only events dated inside this weekend are shown, whatever the answer says. */
+function eventList(data){
+  const w=weekend(),l=data&&data.lists&&data.lists.events;
+  return (Array.isArray(l)?l:[]).filter(p=>p&&p.name&&/^\d{4}-\d{2}-\d{2}$/.test(p.date)&&p.date>=w.from&&p.date<=w.to).slice(0,3).sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:0);
+}
+function eventsCard(){
+  const w=weekend(),e=st.events,loading=e==='loading',data=loading?st.part.events:e;
+  const range=w.from===w.to?dayText(w.from):dayText(w.from)+' to '+dayText(w.to);
+  const list=eventList(data);
+  const body=list.length?`<ol>${list.map(eventRow).join('')}</ol>`
+    :loading?SKEL
+    :e&&!e._err?'<p class="empty">No events confirmed for this weekend near here.</p>'
+    :`<p class="empty">${e?esc(e._err):'See what is on near here.'}</p><button type="button" class="more" id="events">${e?'Try again':'Find events'}</button>`;
+  return `<section class="card" data-card="events"><h2>${EVENTS.title}</h2><p class="meta">${esc(range)}</p>${body}</section>`;
+}
+/* Same place, slightly different spelling: "The Sun Inn" and "Sun Inn". */
+const nameKey=n=>String(n).toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]/gu,' ').trim().replace(/^the\s+/,'').replace(/\s+/g,'');
+/* The places to show for one card, skipping any already shown in an earlier card. */
+function take(c,data,seen){
+  const l=data&&data.lists&&data.lists[c.id],out=[];
+  for(const p of Array.isArray(l)?l:[]){
+    if(!p||!p.name||out.length===3)continue;
+    const k=nameKey(p.name);if(seen.has(k))continue;
+    seen.add(k);out.push(p);
+  }
+  return out;
+}
+function picks(cats,data){const seen=new Set();return cats.flatMap(c=>take(c,data,seen))}
+const SKEL='<div class="sk"></div><div class="sk"></div><div class="sk"></div>';
+function card(c,data,loading,seen){
+  const list=take(c,data,seen);
+  loading=loading&&!(data&&data.lists&&data.lists[c.id]);
+  const body=loading?SKEL
     :list.length?`<ol>${list.map(placeRow).join('')}</ol>`:`<p class="empty">${data&&data._err?esc(data._err):'Not enough well-reviewed places found here.'}</p>`;
   return `<section class="card"><h2>${esc(c.title)}${c.gem?'<span class="tag">Locals love</span>':''}</h2>${body}</section>`;
 }
 function sources(list){return list.length?`<div class="src"><span>Sources:</span>${list.map(s=>{let h=s.title;try{h=h||new URL(s.url).hostname}catch(e){}return `<a href="${esc(safeUrl(s.url))}" target="_blank" rel="noopener">${esc(h)}</a>`}).join('')}</div>`:''}
 function render(){
-  const {zip,place,core,more}=st;if(!zip){$('results').innerHTML='';return}
+  const {zip,place,core,more,events,part}=st,seen=new Set();if(!zip){$('results').innerHTML='';return}
   let h='';
-  if(place)h+=`<div class="where"><h2>${esc(place.city)}, ${esc(place.state)} ${esc(zip)}</h2><span>Top 3 picks, ranked by reviews</span></div>`;
-  h+=`<div class="grid">${CORE.map(c=>card(c,core,!core)).join('')}${more?MORE.map(c=>card(c,more,more==='loading')).join(''):''}</div>`;
-  if(core&&!more)h+=`<button type="button" class="more" id="more">More: coffee, outdoors, kids, photo spots, nightlife</button>`;
-  else if(more&&more._err&&more!=='loading')h+=`<button type="button" class="more" id="more">Couldn't load more. Tap to retry.</button>`;
-  const src=[core,more].flatMap(d=>d&&d._src||[]).filter((s,i,a)=>a.findIndex(x=>x.url===s.url)===i).slice(0,10);
+  if(place)h+=`<div class="where"><h2>${esc(place.city?[place.city,place.state].filter(Boolean).join(', ')+' '+zip:'Zip code '+zip)}</h2><span>Top 3 picks, ranked by reviews</span></div>`;
+  h+=`<div class="grid">${CORE.map(c=>card(c,core||part.core,!core,seen)).join('')}${eventsCard()}${more?MORE.map(c=>card(c,more==='loading'?part.more:more,more==='loading',seen)).join(''):''}</div>`;
+  const acts=[];
+  if(core&&!more)acts.push(`<button type="button" class="more" id="more">More: coffee, outdoors, kids, photo spots, nightlife</button>`);
+  else if(more&&more._err&&more!=='loading')acts.push(`<button type="button" class="more" id="more">Couldn't load more. Tap to retry.</button>`);
+  if(core&&more!=='loading'&&events!=='loading')acts.push('<button type="button" class="more" id="again">Search again</button>');
+  if(acts.length)h+=`<div class="acts">${acts.join('')}</div>`;
+  const src=[core,more,events].flatMap(d=>d&&d._src||[]).filter((s,i,a)=>a.findIndex(x=>x.url===s.url)===i).slice(0,10);
   h+=sources(src);
   if(core&&core._web===false)h+='<p class="src">Live web search was not available, so these picks come from Claude\'s general knowledge.</p>';
   $('results').innerHTML=h;
 }
-$('results').addEventListener('click',async e=>{
-  if(!e.target.closest('#more')||st.more==='loading')return;
-  const zip=st.zip,id=runId;st.more='loading';render();
-  try{const v=await ask(zip,'more');if(id!==runId)return;st.more=v}
-  catch(x){if(id!==runId)return;st.more={_err:errText(x),lists:{}}}
-  render();
+$('results').addEventListener('click',e=>{
+  if(e.target.closest('#more'))loadExtra('more');
+  else if(e.target.closest('#events'))loadExtra('events');
+  else if(e.target.closest('#again'))run(st.zip,true);
 });
+async function loadExtra(group,fresh){
+  if(st[group]==='loading')return;
+  if(!sample){setMsg(NO_CLAUDE,true);return}
+  const id=runId;st[group]='loading';delete st.part[group];render();
+  let v;
+  try{v=await ask(st.zip,group,{fresh,signal:ctl?.signal})}
+  catch(x){v={_err:errText(x),lists:{}}}
+  if(id!==runId)return;
+  st[group]=v;render();
+}
 
 /* ---------- search ---------- */
-async function run(zip){
+const NO_CLAUDE='Claude is not available in this view, so places cannot be looked up here. Open the page on claude.ai or in the Claude app.';
+async function run(zip,fresh=false){
   if(!/^\d{5}$/.test(zip)){setMsg('Please enter a 5-digit US zip code.',true);return}
-  if(!sample){setMsg('Claude is not available in this view, so places cannot be looked up here. Open the page on claude.ai or in the Claude app.',true);return}
-  const id=++runId;busy=true;$('go').disabled=true;
-  st={zip,place:null,core:null,more:null};render();
-  setMsg(cached(zip,'core')?'':'Finding the best places around '+zip+'… this takes about a minute.');
+  if(!sample){setMsg(NO_CLAUDE,true);return}
+  ctl?.abort();ctl=new AbortController();
+  const id=++runId,prev=fresh?st:null;
+  $('go').disabled=true;
+  st={...blank(),zip};
+  setMsg(!fresh&&cached(zip,'core')?'':'Finding the best places around '+zip+'… this takes about a minute. Each list shows as soon as it is ready.');
+  loadExtra('events',fresh);
+  const stop=(state,msg)=>{ctl.abort();runId++;st=state;setMsg(msg,true);$('go').disabled=false;render()};
   try{
-    const v=await ask(zip,'core');if(id!==runId)return;
-    if(v.valid===false||!v.city){st.zip='';render();setMsg(`${zip} doesn't look like a US zip code. Check the number and try again.`,true);return}
-    st.place={city:v.city,state:v.state||''};st.core=v;addRecent(zip);setMsg('');
-    if(cached(zip,'more'))st.more=cached(zip,'more');
-  }catch(x){if(id!==runId)return;st.zip='';setMsg(errText(x),true)}
-  finally{if(id===runId){busy=false;$('go').disabled=false;render()}}
+    const v=await ask(zip,'core',{fresh,signal:ctl.signal});if(id!==runId)return;
+    if(v.valid===false){stop(blank(),`${zip} doesn't look like a US zip code. Check the number and try again.`);return}
+    st.place={city:v.city||'',state:v.state||''};st.core=v;addRecent(zip);setMsg('');
+    if(fresh)dropCache(zip,'more');else st.more=cached(zip,'more');
+  }catch(x){if(id===runId)stop(prev||blank(),errText(x))}
+  finally{if(id===runId){$('go').disabled=false;render()}}
 }
 function setMsg(t,bad){$('msg').textContent=t;$('msg').className=bad?'err':''}
 $('zip').addEventListener('input',()=>{$('zip').value=$('zip').value.replace(/\D/g,'').slice(0,5)});
@@ -220,8 +324,8 @@ $('search').addEventListener('submit',e=>{e.preventDefault();$('zip').blur();run
 
 /* ---------- keep results across page updates ---------- */
 const hot=window.claude?.hot;
-hot?.snapshot?.(()=>({input:$('zip').value,st:st.more==='loading'?{...st,more:null}:st}));
-const boot=d=>{if(d&&d.st){$('zip').value=d.input||'';st=d.st;render()}};
+hot?.snapshot?.(()=>({input:$('zip').value,st:st.core?{...st,part:{},more:st.more==='loading'?null:st.more,events:st.events==='loading'?null:st.events}:blank()}));
+const boot=d=>{if(d&&d.st){$('zip').value=d.input||'';st={...blank(),...d.st};render()}};
 if(hot?.ready)hot.ready(boot);else boot(hot?.data);
 
 (async()=>{
