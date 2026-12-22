@@ -33,7 +33,9 @@ for the top 3 per category, so there is no Google key, no Google Cloud billing a
 It runs on the viewer's own Claude plan and only works when opened on claude.ai or in the Claude app.
 
 - Live page: https://claude.ai/artifact/RbyKeDFCdREo48rP2eqCG4 (private until you share it)
-- One zip = 1 Claude call on load, 1 more if "More" is tapped. Results are kept in the browser for 24 hours.
+- One zip = 2 Claude calls on load (places, and this weekend's events), 1 more if "More" is tapped. Results are kept in the browser for 24 hours; empty answers are not kept, and "Search again" asks afresh.
+- **This weekend** covers Friday to Sunday, or what is left of it. Events dated outside that range are dropped by the page.
+- Each list shows as soon as it is written, and a place shown in one card is not repeated in a later one.
 - Trade-off: ratings and review counts are as Claude finds them on the web, so they can be approximate.
   The Google Places version above has exact, live numbers.
 
