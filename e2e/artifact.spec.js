@@ -50,8 +50,10 @@ async function open(page, mode = "ok") {
           springfield: { options: [{ city: "Springfield", state: "IL" }, { city: "Springfield", state: "MO" }, { city: "Springfield", state: "IL" }, { city: "<i>x</i>", state: "MA" }, null] },
           "springfield, mo": at("Springfield", "MO"),
           nowhereville: { valid: false },
+          "long lake": at("LakeChargoggagoggmanchauggagoggchaubunagungamaugg", "MA"),
         }[typed.toLowerCase()] || at("Orlando", "FL");
         const text = JSON.stringify(reply);
+        if (mode === "slow" && typed === "Orlndo") await new Promise((r) => (window.__finish = r));
         if (mode === "namestream") {
           opts.onText({ text: text.slice(0, 12) });
           opts.onText({ text: text.slice(0, text.indexOf('"lists"') + 9) });
@@ -193,6 +195,42 @@ test("artifact: events start as soon as the named place is known", async ({ page
   await page.evaluate(() => window.__finish());
   await expect(cards(page).locator("li")).toHaveCount(9);
   expect(await page.evaluate(() => window.__calls)).toBe(2);
+});
+
+test("artifact: a running search can be replaced, and the late answer is ignored", async ({ page }) => {
+  await open(page, "slow");
+  await go(page, "Orlndo");
+  await expect(cards(page).locator(".sk").first()).toBeVisible();
+  await page.getByRole("button", { name: "Go" }).click(); // same search again: no extra call
+  await zip(page).press("Enter");
+  expect(await page.evaluate(() => window.__calls)).toBe(1);
+  await zip(page).fill("Springfield, MO");
+  await zip(page).press("Enter");
+  await expect(page.getByRole("heading", { name: "Springfield, MO" })).toBeVisible();
+  await expect(cards(page).locator("li")).toHaveCount(9);
+  await page.evaluate(() => window.__finish());
+  await page.waitForTimeout(200);
+  await expect(page.getByRole("heading", { name: "Springfield, MO" })).toBeVisible();
+  await expect(page.locator("#recent button")).toHaveText(["Springfield, MO"]);
+  await expect(page.locator("#msg")).toHaveText("");
+  // Once finished, the first search can be run again.
+  await go(page, "Orlndo");
+  await expect.poll(() => page.evaluate(() => window.__calls)).toBe(4);
+});
+
+test("artifact: a very long place name wraps instead of being cut off", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await open(page);
+  await go(page, "long lake");
+  const h = page.locator(".where h2");
+  await expect(h).toContainText("LakeChar");
+  await expect(cards(page).locator("li")).toHaveCount(9);
+  await expect(eventsCard(page).locator("li")).toHaveCount(2); // the page has stopped redrawing
+  for (const el of [h, page.locator("#recent button")]) {
+    const b = await el.boundingBox();
+    expect(b.x + b.width).toBeLessThanOrEqual(320);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
 });
 
 test("artifact: quotes and markup in the box stay harmless", async ({ page }) => {
