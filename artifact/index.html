@@ -32,7 +32,6 @@ header svg{position:absolute;right:-30px;top:0;height:100%;width:min(560px,75vw)
 #zip::placeholder{letter-spacing:.02em;color:#7a8a8f;font-weight:500}
 button{font:inherit;cursor:pointer}
 .go{min-height:56px;padding:0 24px;border:0;border-radius:14px;background:var(--pin);color:var(--pinink);font:700 18px Outfit,sans-serif}
-.go:disabled{opacity:.6;cursor:wait}
 input:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid var(--gem);outline-offset:2px}
 .recent,.pick{display:flex;flex-wrap:wrap;gap:6px}
 .recent button{border:1.5px solid rgba(255,255,255,.35);background:transparent;color:#fff;border-radius:999px;padding:4px 12px;min-height:36px;font-size:14px}
@@ -61,6 +60,7 @@ main{padding-bottom:56px}
 .sk{height:58px;border-radius:10px;background:var(--soft);margin:8px 0;animation:fade 1.4s ease-in-out infinite}
 @keyframes fade{50%{opacity:.45}}
 @media(prefers-reduced-motion:reduce){.sk{animation:none}}
+.where h2,.nm,.meta,.why,#msg,.src a,.more,.recent button{overflow-wrap:anywhere}
 .acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
 .more{min-height:48px;padding:10px 20px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);color:var(--ink);font-weight:600}
 .more:disabled{opacity:.6;cursor:wait}
@@ -125,7 +125,7 @@ const CK='pt.cache.v1',AK='pt.alias.v1',RK='pt.recent.v1',DAY=864e5;
 // st.options holds the choices when a name fits several places.
 // st.part holds the lists that have already arrived while an answer is still being written.
 const blank=()=>({zip:'',place:null,core:null,more:null,events:null,part:{},options:null});
-let sample=null,st=blank(),runId=0,ctl=null;
+let sample=null,st=blank(),runId=0,ctl=null,busy=''; // busy: the search still running, if any
 
 /* ---------- what was typed: a zip code or a place name ---------- */
 const isZip=q=>/^\d{5}$/.test(q);
@@ -342,9 +342,11 @@ async function run(text,fresh=false){
   if(!zip){setMsg('Please enter a US city or place name, or a 5-digit zip code.',true);return}
   const typed=zip,named=!isZip(zip);if(named)zip=aliasOf(zip);
   if(!sample){setMsg(NO_CLAUDE,true);return}
+  // Go stays on, so a typo can be corrected at once; pressing it twice for the same search changes nothing.
+  if(busy===typed.toLowerCase())return;
   ctl?.abort();ctl=new AbortController();
   const id=++runId,prev=fresh?st:null;
-  $('go').disabled=true;
+  busy=typed.toLowerCase();
   st={...blank(),zip};
   setMsg(!fresh&&cached(zip,'core')?'':'Finding the best places around '+zip+'… this takes about a minute. Each list shows as soon as it is ready.');
   // Events need to know where to look, so a name search waits until Claude has settled on the place.
@@ -357,7 +359,7 @@ async function run(text,fresh=false){
     st.events=null;loadExtra('events',fresh);
   };
   if(named){st.events='loading';render()}else loadExtra('events',fresh);
-  const stop=(state,msg,bad=true)=>{ctl.abort();runId++;st=state;setMsg(msg,bad);$('go').disabled=false;render()};
+  const stop=(state,msg,bad=true)=>{ctl.abort();runId++;st=state;setMsg(msg,bad);busy='';render()};
   try{
     const v=await ask(zip,'core',{fresh,signal:ctl.signal,onPlace:named?settle:null});if(id!==runId)return;
     const options=named&&Array.isArray(v.options)?[...new Set(v.options.filter(o=>o&&o.city&&o.state).map(label))].slice(0,6):[];
@@ -367,7 +369,7 @@ async function run(text,fresh=false){
     settle(v);st.core=v;addRecent(st.zip);setMsg('');
     if(fresh)dropCache(st.zip,'more');else st.more=cached(st.zip,'more');
   }catch(x){if(id===runId)stop(prev||blank(),errText(x))}
-  finally{if(id===runId){$('go').disabled=false;render()}}
+  finally{if(id===runId){busy='';render()}}
 }
 function setMsg(t,bad){$('msg').textContent=t;$('msg').className=bad?'err':''}
 $('search').addEventListener('submit',e=>{e.preventDefault();$('zip').blur();run($('zip').value)});
