@@ -43,6 +43,22 @@ async function open(page, mode = "ok") {
         ];
         return { text: JSON.stringify({ lists: { events } }) };
       }
+      const typed = /The visitor typed "([^"]*)"/.exec(prompt)?.[1];
+      if (typed) {
+        const at = (city, state) => ({ ...mk(["sights", "restaurants", "gems"]), zip: undefined, city, state });
+        const reply = {
+          springfield: { options: [{ city: "Springfield", state: "IL" }, { city: "Springfield", state: "MO" }, { city: "Springfield", state: "IL" }, { city: "<i>x</i>", state: "MA" }, null] },
+          "springfield, mo": at("Springfield", "MO"),
+          nowhereville: { valid: false },
+        }[typed.toLowerCase()] || at("Orlando", "FL");
+        const text = JSON.stringify(reply);
+        if (mode === "namestream") {
+          opts.onText({ text: text.slice(0, 12) });
+          opts.onText({ text: text.slice(0, text.indexOf('"lists"') + 9) });
+          await new Promise((r) => (window.__finish = r));
+        }
+        return { text };
+      }
       if (prompt.includes("00000")) return { text: '{"valid":false}' };
       if (prompt.includes('"coffee"')) {
         if (moreFail) { moreFail = false; throw new Error("boom"); }
@@ -71,7 +87,7 @@ async function open(page, mode = "ok") {
   await page.goto(PAGE);
   return errors;
 }
-const zip = (page) => page.getByLabel("US zip code");
+const zip = (page) => page.getByLabel("US city, place or zip code");
 const go = async (page, z) => { await zip(page).fill(z); await page.getByRole("button", { name: "Go" }).click(); };
 const cards = (page) => page.locator("section.card:not([data-card=events])");
 const eventsCard = (page) => page.locator("section.card[data-card=events]");
@@ -94,16 +110,96 @@ test("artifact: zip search shows 3 cards, More adds 5, repeat search is cached",
   expect(errors).toEqual([]);
 });
 
-test("artifact: zip box keeps only digits and validates", async ({ page }) => {
+for (const typed of ["18015", " 18015 ", "18015-1234", "180151234", "PA 18015", "Bethlehem, PA 18015-1234", "Bethlehem PA 18015, USA"]) {
+  test(`artifact: "${typed}" is a zip search`, async ({ page }) => {
+    await open(page);
+    await go(page, typed);
+    await expect(page.getByRole("heading", { name: "Bethlehem, PA 18015" })).toBeVisible();
+    expect(await page.evaluate(() => window.__prompts.every((p) => p.includes("US zip code 18015")))).toBe(true);
+  });
+}
+
+test("artifact: input that is neither a zip nor a name is explained", async ({ page }) => {
   await open(page);
-  await zip(page).fill("PA 18015");
-  await expect(zip(page)).toHaveValue("18015");
-  await zip(page).fill("18015-1234");
-  await expect(zip(page)).toHaveValue("18015");
-  await go(page, "123");
-  await expect(page.getByText("Please enter a 5-digit US zip code.")).toBeVisible();
+  for (const bad of ["", "123", "180156", "!!", "x"]) {
+    await go(page, bad);
+    await expect(page.getByText("Please enter a US city or place name, or a 5-digit zip code.")).toBeVisible();
+  }
+  expect(await page.evaluate(() => window.__calls)).toBe(0);
   await go(page, "00000");
   await expect(page.getByText(/doesn't look like a US zip code/)).toBeVisible();
+});
+
+test("artifact: a place name works like a zip code", async ({ page }) => {
+  const errors = await open(page);
+  await go(page, "orlando");
+  await expect(page.getByRole("heading", { name: "Orlando, FL", exact: true })).toBeVisible();
+  await expect(cards(page).locator("li")).toHaveCount(9);
+  await expect(eventsCard(page).locator("li")).toHaveCount(2);
+  await page.getByRole("button", { name: /More:/ }).click();
+  await expect(cards(page).locator("li")).toHaveCount(24);
+  const prompts = await page.evaluate(() => window.__prompts);
+  expect(prompts).toHaveLength(3);
+  expect(prompts.find((p) => p.includes('"events"'))).toContain("15 miles of Orlando, FL happening");
+  expect(prompts.find((p) => p.includes('"coffee"'))).toContain('around "Orlando, FL"');
+  expect(prompts.join()).not.toMatch(/zip code|undefined|null\./);
+  const href = await cards(page).locator("li a").first().getAttribute("href");
+  expect(decodeURIComponent(href)).toMatch(/Southside Orlando, FL$/);
+  // Any spelling of the same place, and its recent button, reuse the answer.
+  await page.reload();
+  for (const again of ["ORLANDO", "Orlando, FL"]) {
+    await go(page, again);
+    await expect(cards(page).locator("li")).toHaveCount(24);
+  }
+  await page.locator("#recent").getByRole("button", { name: "Orlando, FL" }).click();
+  await expect(cards(page).locator("li")).toHaveCount(24);
+  await expect(page.locator("#recent button")).toHaveCount(1);
+  expect(await page.evaluate(() => window.__calls)).toBe(0);
+  await page.getByRole("button", { name: "Search again" }).click();
+  await expect.poll(() => page.evaluate(() => window.__calls)).toBe(2);
+  await expect(cards(page).locator("li")).toHaveCount(9);
+  expect(errors).toEqual([]);
+});
+
+test("artifact: a name shared by several places asks which one", async ({ page }) => {
+  await open(page);
+  await go(page, "Springfield");
+  await expect(page.locator("#msg")).toHaveText('"Springfield" could mean a few US places. Pick one:');
+  await expect(page.locator(".pick button")).toHaveText(["Springfield, IL", "Springfield, MO", "<i>x</i>, MA"]);
+  await expect(page.locator("#recent button")).toHaveCount(0);
+  await page.getByRole("button", { name: "Springfield, MO" }).click();
+  await expect(page.getByRole("heading", { name: "Springfield, MO" })).toBeVisible();
+  await expect(cards(page).locator("li")).toHaveCount(9);
+  await expect(page.locator(".pick")).toHaveCount(0);
+  // Picking one does not decide what plain "Springfield" means next time.
+  await go(page, "Springfield");
+  await expect(page.locator(".pick button")).toHaveCount(3);
+});
+
+test("artifact: an unknown place name is explained", async ({ page }) => {
+  await open(page);
+  await go(page, "Nowhereville");
+  await expect(page.locator("#msg")).toHaveText(/Couldn't find "Nowhereville" in the US/);
+  await expect(page.locator("section.card")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Go" })).toBeEnabled();
+});
+
+test("artifact: events start as soon as the named place is known", async ({ page }) => {
+  await open(page, "namestream");
+  await go(page, "orlando");
+  await expect(page.getByRole("heading", { name: "Orlando, FL" })).toBeVisible();
+  await expect(eventsCard(page).locator("li")).toHaveCount(2);
+  await expect(cards(page).locator("li")).toHaveCount(0);
+  await page.evaluate(() => window.__finish());
+  await expect(cards(page).locator("li")).toHaveCount(9);
+  expect(await page.evaluate(() => window.__calls)).toBe(2);
+});
+
+test("artifact: quotes and markup in the box stay harmless", async ({ page }) => {
+  await open(page);
+  await go(page, 'Coeur d\'Alene" <img src=x>');
+  await expect(cards(page).locator("li")).toHaveCount(9);
+  expect(await page.evaluate(() => window.__prompts[0])).toContain("\"Coeur d'Alene img srcx\"");
 });
 
 for (const [mode, text] of [
