@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Place Tracker</title>
-<meta name="claude:search" content="Type a US zip code and get the top 3 places to see, eat and explore there: top sights, restaurants and hidden gems, plus coffee and dessert, parks, kids and family, photo spots, nightlife and what's on this weekend. Claude researches each list live with web search, so no setup or API key is needed. A clean teal and coral page with one big zip code box and short ranked cards, like a local city guide.">
+<meta name="claude:search" content="Type a US city, place name or zip code and get the top 3 places to see, eat and explore there: top sights, restaurants and hidden gems, plus coffee and dessert, parks, kids and family, photo spots, nightlife and what's on this weekend. Claude researches each list live with web search, so no setup or API key is needed. A clean teal and coral page with one big search box and short ranked cards, like a local city guide.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800&family=Inter:wght@400;500;600&display=swap">
 <style>
@@ -28,14 +28,15 @@ header .wrap{position:relative;z-index:1;display:flex;flex-direction:column;gap:
 header p{font-size:17px;max-width:44ch;opacity:.92}
 header svg{position:absolute;right:-30px;top:0;height:100%;width:min(560px,75vw)}
 .box{display:flex;gap:8px;max-width:420px;margin-top:10px}
-#zip{flex:1;font:600 22px Outfit,sans-serif;letter-spacing:.12em;text-align:center;padding:12px 16px;min-height:56px;border-radius:14px;border:0;background:#fff;color:#10262e;width:100%}
+#zip{flex:1;font:600 22px Outfit,sans-serif;letter-spacing:.02em;text-align:center;padding:12px 16px;min-height:56px;border-radius:14px;border:0;background:#fff;color:#10262e;width:100%}
 #zip::placeholder{letter-spacing:.02em;color:#7a8a8f;font-weight:500}
 button{font:inherit;cursor:pointer}
 .go{min-height:56px;padding:0 24px;border:0;border-radius:14px;background:var(--pin);color:var(--pinink);font:700 18px Outfit,sans-serif}
 .go:disabled{opacity:.6;cursor:wait}
 input:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid var(--gem);outline-offset:2px}
-.recent{display:flex;flex-wrap:wrap;gap:6px}
+.recent,.pick{display:flex;flex-wrap:wrap;gap:6px}
 .recent button{border:1.5px solid rgba(255,255,255,.35);background:transparent;color:#fff;border-radius:999px;padding:4px 12px;min-height:36px;font-size:14px}
+.pick{gap:10px;margin-top:14px}
 main{padding-bottom:56px}
 #msg{margin-top:20px;min-height:1.5em;color:var(--mute);font-weight:500}
 #msg.err{background:var(--badbg);color:var(--bad);border-radius:12px;padding:12px 14px}
@@ -84,9 +85,9 @@ footer{margin-top:36px;font-size:13px;color:var(--mute);max-width:75ch}
   </svg>
   <div class="wrap">
     <h1>Place Tracker</h1>
-    <p>The top 3 places to see, eat and explore in any US zip code.</p>
+    <p>The top 3 places to see, eat and explore in any US city or zip code.</p>
     <form class="box" id="search" autocomplete="off" novalidate>
-      <input id="zip" inputmode="numeric" placeholder="Zip code" aria-label="US zip code">
+      <input id="zip" type="text" autocapitalize="words" spellcheck="false" enterkeyhint="search" placeholder="City or zip code" aria-label="US city, place or zip code">
       <button class="go" id="go" type="submit">Go</button>
     </form>
     <div class="recent" id="recent"></div>
@@ -117,21 +118,39 @@ const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const safeUrl=u=>/^https:\/\//i.test(String(u||''))?String(u):'';
 const EVENTS={id:'events',title:'This weekend'};
-const CK='pt.cache.v1',RK='pt.recent.v1',DAY=864e5;
+const CK='pt.cache.v1',AK='pt.alias.v1',RK='pt.recent.v1',DAY=864e5;
 
 // st.core / st.more / st.events: null = not loaded, 'loading', or the finished answer.
+// st.zip is what was searched: a zip code, or a place name ("Orlando, FL" once Claude has worked out which one).
+// st.options holds the choices when a name fits several places.
 // st.part holds the lists that have already arrived while an answer is still being written.
-const blank=()=>({zip:'',place:null,core:null,more:null,events:null,part:{}});
+const blank=()=>({zip:'',place:null,core:null,more:null,events:null,part:{},options:null});
 let sample=null,st=blank(),runId=0,ctl=null;
 
-/* ---------- this-browser cache: a zip searched today is instant ---------- */
+/* ---------- what was typed: a zip code or a place name ---------- */
+const isZip=q=>/^\d{5}$/.test(q);
+/* "18015", "18015-1234" and "Bethlehem, PA 18015" are zip searches; anything else with letters is a name. '' = neither. */
+function readQuery(text){
+  const s=String(text||'').normalize('NFC').replace(/\s+/g,' ').trim();
+  if(!/\p{L}/u.test(s)){const d=s.replace(/\D/g,'');return d.length===5||d.length===9?d.slice(0,5):''}
+  const z=/(?:^|[\s,])(\d{5})(?:-\d{4})?(?:,? (?:USA?|United States))?$/i.exec(s);if(z)return z[1];
+  const name=s.replace(/[^\p{L}\p{M}\p{N} ,.'’&()\/-]/gu,'').replace(/\s+/g,' ').slice(0,80).trim();
+  return (name.match(/\p{L}/gu)||[]).length>1?name:'';
+}
+const label=p=>[p.city,p.state].filter(Boolean).join(', ');
+
+/* ---------- this-browser cache: a zip or place searched today is instant ---------- */
 const load=k=>{try{return JSON.parse(localStorage.getItem(k)||'null')}catch(e){return null}};
 const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
 const hasPicks=v=>Object.values(v&&v.lists||{}).some(l=>Array.isArray(l)&&l.some(p=>p&&p.name));
-function cached(zip,group){const c=load(CK)||{};const e=c[zip+'|'+group];return e&&Date.now()-e.t<DAY&&hasPicks(e.v)?e.v:null}
-function dropCache(zip,group){const c=load(CK)||{};delete c[zip+'|'+group];save(CK,c)}
-function putCache(zip,group,v){const c=load(CK)||{};c[zip+'|'+group]={t:Date.now(),v};
+const cacheKey=(zip,group)=>zip.toLowerCase()+'|'+group;
+function cached(zip,group){const c=load(CK)||{};const e=c[cacheKey(zip,group)];return e&&Date.now()-e.t<DAY&&hasPicks(e.v)?e.v:null}
+function dropCache(zip,group){const c=load(CK)||{};delete c[cacheKey(zip,group)];save(CK,c)}
+function putCache(zip,group,v){const c=load(CK)||{};c[cacheKey(zip,group)]={t:Date.now(),v};
   const keys=Object.keys(c).sort((a,b)=>c[b].t-c[a].t).slice(0,40);save(CK,Object.fromEntries(keys.map(k=>[k,c[k]])))}
+/* "orlando" -> "Orlando, FL", so every spelling shares one set of answers. */
+const aliasOf=q=>{const a=load(AK);return Array.isArray(a)&&a.find(x=>x[0]===q.toLowerCase())?.[1]||q};
+function addAlias(q,to){const k=q.toLowerCase(),a=load(AK);save(AK,[[k,to],...(Array.isArray(a)?a:[]).filter(x=>x[0]!==k)].slice(0,60))}
 function drawRecent(){const r=load(RK)||[];$('recent').innerHTML=r.map(z=>`<button type="button" data-z="${esc(z)}">${esc(z)}</button>`).join('')}
 function addRecent(z){const r=(load(RK)||[]).filter(x=>x!==z);r.unshift(z);save(RK,r.slice(0,5));drawRecent()}
 $('recent').addEventListener('click',e=>{const b=e.target.closest('button[data-z]');if(b){$('zip').value=b.dataset.z;run(b.dataset.z)}});
@@ -149,8 +168,16 @@ const eventsKey=()=>'events-'+weekend().to;
 
 /* ---------- asking Claude ---------- */
 function prompt(zip,cats,shown){
-  return `You are a careful local guide. Today is ${ymd(new Date())}. Research the area around US zip code ${zip}.
-First identify the city or town and state for this zip code. Then, for each list below, pick the TOP 3 real, currently open places within about 10 miles of that zip code, ranked best first by public reviews (Google, Yelp, Tripadvisor, local guides). Prefer places with many good reviews over a perfect rating with few. Never invent a place; if you cannot find 3 good ones, return fewer. Do not repeat a place across lists.${shown.length?`\nThe visitor has already been shown these, so leave them out of every list and pick the next best instead: ${shown.join('; ')}.`:''}
+  const named=!isZip(zip),where=named?`"${zip}"`:`US zip code ${zip}`;
+  const find=!named?'First identify the city or town and state for this zip code. Then, for'
+    :cats===MORE?'For'
+    :`The visitor typed ${where} as a place in the United States: a city, town, neighborhood, landmark or park, perhaps misspelled or shortened. First decide which US place it is:
+- If one US place is clearly what most people mean (for example "Orlando" is Orlando, FL), or the state is given, use it.
+- If it fits several US places with no clear favorite, if it is best known as a place outside the US but US places share the name, or if it is too broad to have a top 3 (such as a whole state), do no research and reply at once with only {"options":[{"city":str,"state":"two-letter code"}]}, listing the 2 to 6 most likely US cities or places.
+- If it matches no US place, reply at once with only {"valid":false}.
+Otherwise, for`;
+  return `You are a careful local guide. Today is ${ymd(new Date())}. Research the area around ${where}.
+${find} each list below, pick the TOP 3 real, currently open places ${named?'in or within about 10 miles of that place':'within about 10 miles of that zip code'}, ranked best first by public reviews (Google, Yelp, Tripadvisor, local guides). Prefer places with many good reviews over a perfect rating with few. Never invent a place; if you cannot find 3 good ones, return fewer. Do not repeat a place across lists.${shown.length?`\nThe visitor has already been shown these, so leave them out of every list and pick the next best instead: ${shown.join('; ')}.`:''}
 
 Lists:
 ${cats.map(c=>`- "${c.id}": ${c.ask}`).join('\n')}
@@ -158,14 +185,14 @@ ${cats.map(c=>`- "${c.id}": ${c.ask}`).join('\n')}
 For every place give: its name; the neighbourhood or town; one short sentence on why it is worth going; its public star rating (out of 5) and approximate review count ONLY if you found them, otherwise null; and a short type label such as "Italian restaurant" or "State park".
 
 Reply with JSON only, no prose before or after:
-{"zip":"${zip}","city":str,"state":"two-letter code","valid":bool,
+{${named?'':`"zip":"${zip}",`}"city":${named?'"the place\'s proper name, without the state"':'str'},"state":"two-letter code","valid":bool,
 "lists":{${cats.map(c=>`"${c.id}":[{"name":str,"area":str,"why":str,"rating":num|null,"reviews":num|null,"type":str}]`).join(',')}},
 "sources":[{"title":str,"url":str}]}
-If ${zip} is not a real US zip code, reply {"valid":false}.`;
+${named?'':`If ${zip} is not a real US zip code, reply {"valid":false}.`}`;
 }
 function eventsPrompt(zip){
   const w=weekend();
-  return `You are a careful local events guide. Today is ${ymd(new Date())}. Search the web for events within about 15 miles of US zip code ${zip} happening from ${w.from} to ${w.to} (${w.from===w.to?dayText(w.from):dayText(w.from)+' to '+dayText(w.to)}).
+  return `You are a careful local events guide. Today is ${ymd(new Date())}. Search the web for events within about 15 miles of ${isZip(zip)?'US zip code '+zip:zip} happening from ${w.from} to ${w.to} (${w.from===w.to?dayText(w.from):dayText(w.from)+' to '+dayText(w.to)}).
 Pick the TOP 3 a visitor would enjoy most: festivals, markets, concerts, shows, exhibitions, seasonal or community events, sports. Only include an event if a page you found confirms its date falls in that range this year. Never guess a date and never use last year's listing. If you cannot confirm 3, return fewer.
 
 For each event give: its name; the venue and town; the date (the first day in the range on which it runs) as YYYY-MM-DD; the start time as text or null; one short sentence on why it is worth going; and the https address of the page that confirms it.
@@ -189,9 +216,14 @@ function partial(text,ids){
   }
   return out;
 }
+/* The place, as soon as a half-written answer has named it. */
+function headPlace(text){
+  const s=String(text||''),a=s.indexOf('{'),b=s.indexOf('"lists"');if(a<0||b<a)return null;
+  try{const h=JSON.parse(s.slice(a,b).trim().replace(/,$/,'')+'}');return h.valid===true&&h.city&&h.state?{city:h.city,state:h.state}:null}catch(e){return null}
+}
 function parseJSON(text){const s=String(text||'');const a=s.indexOf('{'),b=s.lastIndexOf('}');if(a<0||b<=a)throw new Error('bad json');return JSON.parse(s.slice(a,b+1))}
 const idsOf={core:CORE.map(c=>c.id),more:MORE.map(c=>c.id),events:[EVENTS.id]};
-async function ask(zip,group,{fresh=false,signal}={}){
+async function ask(zip,group,{fresh=false,signal,onPlace}={}){
   const key=group==='events'?eventsKey():group,id=runId;
   const hit=!fresh&&cached(zip,key);if(hit)return hit;
   const lim=await sample.limits?.().catch(()=>({}))||{};
@@ -200,6 +232,7 @@ async function ask(zip,group,{fresh=false,signal}={}){
   if(signal)opts.signal=signal;
   opts.onText=({text})=>{
     if(id!==runId)return;
+    const at=onPlace&&headPlace(text);if(at)onPlace(at);
     const p=partial(text,idsOf[group]),n=Object.keys(p.lists).length;
     if(n>Object.keys(st.part[group]?.lists||{}).length){st.part[group]=p;render()}
   };
@@ -209,7 +242,7 @@ async function ask(zip,group,{fresh=false,signal}={}){
   const src=[...(r.sources||[]),...(Array.isArray(v.sources)?v.sources:[])].filter(s=>safeUrl(s&&s.url));
   v._src=src.filter((s,i,a)=>a.findIndex(x=>x.url===s.url)===i).slice(0,8);
   v._web=!!opts.webSearch;
-  if(v.valid!==false&&(group==='events'?eventList(v).length:hasPicks(v)))putCache(zip,key,v);
+  if(v.valid!==false&&(group==='events'?eventList(v).length:hasPicks(v)))putCache(group==='core'&&!isZip(zip)&&label(v)||zip,key,v);
   return v;
 }
 function errText(e){
@@ -218,7 +251,7 @@ function errText(e){
   return'Something went wrong while finding places. Please try again.'}
 
 /* ---------- drawing ---------- */
-const maps=(p,place)=>'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent([p.name,p.area||'',place&&place.city?`${place.city}, ${place.state}`:'',st.zip].filter(Boolean).join(' '));
+const maps=(p,place)=>'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent([p.name,p.area||'',place&&place.city?`${place.city}, ${place.state}`:'',isZip(st.zip)||!place?.city?st.zip:''].filter(Boolean).join(' '));
 function placeRow(p,i){
   const bits=[];
   if(Number.isFinite(+p.rating)&&p.rating!==null)bits.push(`<b>★ ${(+p.rating).toFixed(1)}</b>`+(Number.isFinite(+p.reviews)&&p.reviews!==null?` (${Math.round(+p.reviews).toLocaleString('en-US')})`:''));
@@ -268,9 +301,11 @@ function card(c,data,loading,seen){
 }
 function sources(list){return list.length?`<div class="src"><span>Sources:</span>${list.map(s=>{let h=s.title;try{h=h||new URL(s.url).hostname}catch(e){}return `<a href="${esc(safeUrl(s.url))}" target="_blank" rel="noopener">${esc(h)}</a>`}).join('')}</div>`:''}
 function render(){
-  const {zip,place,core,more,events,part}=st,seen=new Set();if(!zip){$('results').innerHTML='';return}
+  const {zip,place,core,more,events,part,options}=st,seen=new Set(),named=!isZip(zip);
+  if(options){$('results').innerHTML=`<div class="pick">${options.map(o=>`<button type="button" class="more" data-q="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;return}
+  if(!zip){$('results').innerHTML='';return}
   let h='';
-  if(place)h+=`<div class="where"><h2>${esc(place.city?[place.city,place.state].filter(Boolean).join(', ')+' '+zip:'Zip code '+zip)}</h2><span>Top 3 picks, ranked by reviews</span></div>`;
+  if(place)h+=`<div class="where"><h2>${esc(named?label(place)||zip:place.city?label(place)+' '+zip:'Zip code '+zip)}</h2><span>Top 3 picks, ranked by reviews${named?'. Wrong place? Add the state, like "Portland, ME".':''}</span></div>`;
   h+=`<div class="grid">${CORE.map(c=>card(c,core||part.core,!core,seen)).join('')}${eventsCard()}${more?MORE.map(c=>card(c,more==='loading'?part.more:more,more==='loading',seen)).join(''):''}</div>`;
   const acts=[];
   if(core&&!more)acts.push(`<button type="button" class="more" id="more">More: coffee, outdoors, kids, photo spots, nightlife</button>`);
@@ -283,7 +318,9 @@ function render(){
   $('results').innerHTML=h;
 }
 $('results').addEventListener('click',e=>{
-  if(e.target.closest('#more'))loadExtra('more');
+  const pick=e.target.closest('button[data-q]');
+  if(pick){$('zip').value=pick.dataset.q;run(pick.dataset.q)}
+  else if(e.target.closest('#more'))loadExtra('more');
   else if(e.target.closest('#events'))loadExtra('events');
   else if(e.target.closest('#again'))run(st.zip,true);
 });
@@ -300,27 +337,40 @@ async function loadExtra(group,fresh){
 
 /* ---------- search ---------- */
 const NO_CLAUDE='Claude is not available in this view, so places cannot be looked up here. Open the page on claude.ai or in the Claude app.';
-async function run(zip,fresh=false){
-  if(!/^\d{5}$/.test(zip)){setMsg('Please enter a 5-digit US zip code.',true);return}
+async function run(text,fresh=false){
+  let zip=readQuery(text);
+  if(!zip){setMsg('Please enter a US city or place name, or a 5-digit zip code.',true);return}
+  const typed=zip,named=!isZip(zip);if(named)zip=aliasOf(zip);
   if(!sample){setMsg(NO_CLAUDE,true);return}
   ctl?.abort();ctl=new AbortController();
   const id=++runId,prev=fresh?st:null;
   $('go').disabled=true;
   st={...blank(),zip};
   setMsg(!fresh&&cached(zip,'core')?'':'Finding the best places around '+zip+'… this takes about a minute. Each list shows as soon as it is ready.');
-  loadExtra('events',fresh);
-  const stop=(state,msg)=>{ctl.abort();runId++;st=state;setMsg(msg,true);$('go').disabled=false;render()};
+  // Events need to know where to look, so a name search waits until Claude has settled on the place.
+  const settle=p=>{
+    if(id!==runId||st.place)return;
+    st.place={city:p.city||'',state:p.state||''};
+    if(!named)return;
+    const to=readQuery(label(st.place));
+    if(to&&!isZip(to)){st.zip=to;addAlias(typed,to);addAlias(zip,to)}
+    st.events=null;loadExtra('events',fresh);
+  };
+  if(named){st.events='loading';render()}else loadExtra('events',fresh);
+  const stop=(state,msg,bad=true)=>{ctl.abort();runId++;st=state;setMsg(msg,bad);$('go').disabled=false;render()};
   try{
-    const v=await ask(zip,'core',{fresh,signal:ctl.signal});if(id!==runId)return;
+    const v=await ask(zip,'core',{fresh,signal:ctl.signal,onPlace:named?settle:null});if(id!==runId)return;
+    const options=named&&Array.isArray(v.options)?[...new Set(v.options.filter(o=>o&&o.city&&o.state).map(label))].slice(0,6):[];
+    if(options.length&&!hasPicks(v)){stop({...blank(),options},`"${typed}" could mean a few US places. Pick one:`,false);return}
+    if(named&&(v.valid===false||!v.lists)){stop(blank(),`Couldn't find "${typed}" in the US. Check the spelling, or add the state, like "Portland, ME".`);return}
     if(v.valid===false){stop(blank(),`${zip} doesn't look like a US zip code. Check the number and try again.`);return}
-    st.place={city:v.city||'',state:v.state||''};st.core=v;addRecent(zip);setMsg('');
-    if(fresh)dropCache(zip,'more');else st.more=cached(zip,'more');
+    settle(v);st.core=v;addRecent(st.zip);setMsg('');
+    if(fresh)dropCache(st.zip,'more');else st.more=cached(st.zip,'more');
   }catch(x){if(id===runId)stop(prev||blank(),errText(x))}
   finally{if(id===runId){$('go').disabled=false;render()}}
 }
 function setMsg(t,bad){$('msg').textContent=t;$('msg').className=bad?'err':''}
-$('zip').addEventListener('input',()=>{$('zip').value=$('zip').value.replace(/\D/g,'').slice(0,5)});
-$('search').addEventListener('submit',e=>{e.preventDefault();$('zip').blur();run($('zip').value.trim())});
+$('search').addEventListener('submit',e=>{e.preventDefault();$('zip').blur();run($('zip').value)});
 
 /* ---------- keep results across page updates ---------- */
 const hot=window.claude?.hot;
